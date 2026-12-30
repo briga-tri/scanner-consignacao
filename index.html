@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leitor - Controle de Consignação</title>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 20px;
+  background: #eef1f5;
+  font-family: Arial, sans-serif;
+  color: #243447;
+}
+
+main {
+  max-width: 520px;
+  margin: auto;
+  padding: 20px;
+  background: white;
+  border-radius: 14px;
+}
+
+h2 { margin-top: 0; }
+
+#reader {
+  width: 100%;
+  margin: 18px auto;
+}
+
+#status {
+  padding: 14px;
+  background: #eaf2ff;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+#last {
+  font-size: 22px;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+button {
+  width: 100%;
+  padding: 15px;
+  margin-top: 10px;
+  border: 0;
+  border-radius: 8px;
+  background: #243447;
+  color: white;
+  font-size: 16px;
+}
+</style>
+</head>
+
+<body>
+<main>
+  <h2>Leitor de códigos</h2>
+
+  <p>
+    Aponte a câmera traseira para a etiqueta.
+    O leitor tentará identificar o código automaticamente.
+  </p>
+
+  <div id="reader"></div>
+
+  <div id="status">Preparando leitor...</div>
+
+  <p>Último código lido:</p>
+  <div id="last">Nenhum código lido</div>
+
+  <button onclick="ligarLanterna()">Ligar / desligar lanterna</button>
+  <button onclick="pararCamera()">Parar câmera</button>
+</main>
+
+<script>
+let scanner = null;
+let lanterna = false;
+let ultimoCodigo = "";
+let ultimaLeitura = 0;
+
+const statusEl = document.getElementById("status");
+const lastEl = document.getElementById("last");
+
+function informar(mensagem) {
+  statusEl.textContent = mensagem;
+}
+
+function codigoLido(codigo) {
+  codigo = String(codigo).trim();
+
+  if (!codigo) return;
+
+  const agora = Date.now();
+
+  if (codigo === ultimoCodigo && agora - ultimaLeitura < 2000) {
+    return;
+  }
+
+  ultimoCodigo = codigo;
+  ultimaLeitura = agora;
+
+  lastEl.textContent = codigo;
+  informar("Código identificado: " + codigo);
+
+  if (window.opener && !window.opener.closed) {
+    window.opener.postMessage({
+      type: "CONSIGNACAO_BARCODE",
+      code: codigo
+    }, "*");
+  }
+}
+
+async function iniciarCamera() {
+  try {
+    if (!window.isSecureContext) {
+      throw new Error("Abra esta página pelo endereço HTTPS do GitHub Pages.");
+    }
+
+    if (!navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia) {
+      throw new Error("Este navegador não disponibilizou o acesso à câmera.");
+    }
+
+    if (typeof Html5Qrcode === "undefined") {
+      throw new Error("O leitor não carregou. Verifique sua conexão com a internet e atualize a página.");
+    }
+
+    scanner = new Html5Qrcode("reader");
+
+    informar("Solicitando autorização para usar a câmera...");
+
+    await scanner.start(
+      { facingMode: "environment" },
+      {
+        fps: 10,
+        qrbox: function(largura, altura) {
+          return {
+            width: Math.floor(largura * 0.85),
+            height: Math.floor(altura * 0.35)
+          };
+        }
+      },
+      codigoLido,
+      function() {}
+    );
+
+    informar("Câmera ligada! Aponte para uma etiqueta.");
+
+  } catch (erro) {
+    informar("Erro ao abrir a câmera: " +
+      (erro.message || String(erro)));
+  }
+}
+
+async function ligarLanterna() {
+  try {
+    if (!scanner || !scanner.isScanning) {
+      throw new Error("A câmera ainda não está ligada.");
+    }
+
+    const capacidades = scanner.getRunningTrackCameraCapabilities();
+
+    if (!capacidades || !capacidades.torch) {
+      throw new Error("Lanterna não disponível neste aparelho.");
+    }
+
+    lanterna = !lanterna;
+
+    await scanner.applyVideoConstraints({
+      advanced: [{ torch: lanterna }]
+    });
+
+    informar(lanterna ? "Lanterna ligada." : "Lanterna desligada.");
+
+  } catch (erro) {
+    informar(erro.message || String(erro));
+  }
+}
+
+async function pararCamera() {
+  try {
+    if (scanner && scanner.isScanning) {
+      await scanner.stop();
+      scanner.clear();
+    }
+
+    informar("Câmera desligada.");
+
+  } catch (erro) {
+    informar("Não foi possível parar a câmera.");
+  }
+}
+
+iniciarCamera();
+</script>
+</body>
+</html>
