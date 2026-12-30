@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#243447">
+  <title>Leitor de códigos - Controle de Consignação</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    *{box-sizing:border-box}body{margin:0;padding:18px;background:#f3f5f8;color:#243447;font-family:Arial,sans-serif}main{max-width:520px;margin:0 auto;background:#fff;padding:18px;border-radius:14px}h2{margin:0 0 8px}p{color:#526170;line-height:1.45}#reader{width:100%;margin:16px auto}button{width:100%;border:0;border-radius:9px;padding:15px;margin:6px 0;background:#243447;color:#fff;font-size:16px}button.secondary{background:#e9edf2;color:#243447}#status{padding:12px;border-radius:8px;background:#eef5f0;overflow-wrap:anywhere}#last{font-weight:bold;font-size:20px;overflow-wrap:anywhere}
+  </style>
+</head>
+<body>
+<main>
+  <h2>Leitor de códigos</h2>
+  <p>Aponte a câmera traseira para o código da peça. Cada leitura será enviada automaticamente ao Controle de Consignação.</p>
+  <div id="reader"></div>
+  <div id="status">Aguardando autorização da câmera...</div>
+  <p>Último código lido: <span id="last">—</span></p>
+  <button id="torchBtn" class="secondary" type="button">Ligar / desligar lanterna</button>
+  <button id="stopBtn" class="secondary" type="button">Parar câmera e voltar</button>
+</main>
+<script>
+'use strict';
+const APP_ORIGIN = 'https://script.google.com';
+let scanner = null;
+let torchOn = false;
+let lastCode = '';
+let lastAt = 0;
+let stopped = false;
+const statusEl = document.getElementById('status');
+function sendToApp(code){
+  if (!window.opener || window.opener.closed) {
+    statusEl.textContent = 'O aplicativo principal não foi encontrado. Feche esta página e abra o leitor novamente pelo sistema.';
+    return;
+  }
+  window.opener.postMessage({type:'CONSIGNACAO_BARCODE',code:String(code)}, APP_ORIGIN);
+}
+async function start(){
+  try{
+    if(!window.isSecureContext) throw new Error('A câmera exige uma conexão HTTPS.');
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Este navegador não liberou acesso à câmera. Abra no Safari ou Chrome atualizado.');
+    scanner = new Html5Qrcode('reader');
+    await scanner.start({facingMode:'environment'},{fps:12,qrbox:(w,h)=>({width:Math.min(w*0.88,420),height:Math.min(h*0.28,180)}),aspectRatio:1.777},decoded=>{
+      const code=String(decoded||'').trim().toUpperCase();
+      const now=Date.now();
+      if(!code || (code===lastCode && now-lastAt<1800)) return;
+      lastCode=code;lastAt=now;
+      document.getElementById('last').textContent=code;
+      sendToApp(code);
+      statusEl.textContent='Código enviado ao sistema. Continue aproximando as próximas etiquetas.';
+    },()=>{});
+    statusEl.textContent='Câmera ativa. Aponte para um código de barras.';
+  }catch(e){
+    statusEl.textContent='Não foi possível abrir a câmera: '+(e&&e.message?e.message:String(e));
+  }
+}
+async function stop(){
+  if(stopped)return;stopped=true;
+  try{if(scanner){if(scanner.isScanning)await scanner.stop();scanner.clear();}}catch(e){}
+  if(window.opener && !window.opener.closed) window.opener.postMessage({type:'CONSIGNACAO_SCANNER_CLOSED'},APP_ORIGIN);
+  window.close();
+}
+document.getElementById('stopBtn').addEventListener('click',stop);
+document.getElementById('torchBtn').addEventListener('click',async()=>{
+  try{
+    if(!scanner||!scanner.isScanning)throw new Error('A câmera ainda não está ativa.');
+    const caps=scanner.getRunningTrackCameraCapabilities();
+    if(!caps||!caps.torch)throw new Error('A lanterna não é compatível com este aparelho ou navegador.');
+    torchOn=!torchOn;
+    await scanner.applyVideoConstraints({advanced:[{torch:torchOn}]});
+    statusEl.textContent=torchOn?'Lanterna ligada.':'Lanterna desligada.';
+  }catch(e){statusEl.textContent=e.message||String(e);}
+});
+window.addEventListener('beforeunload',()=>{try{if(scanner&&scanner.isScanning)scanner.stop();}catch(e){}});
+start();
+</script>
+</body>
+</html>
